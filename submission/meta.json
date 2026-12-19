@@ -1,0 +1,10 @@
+{
+  "lab": "linux-package-management",
+  "submittedAt": "2026-12-19T10:32:20Z",
+  "passedHere": [
+    "dpkg-install",
+    "local-repo",
+    "hold",
+    "repair"
+  ]
+}
