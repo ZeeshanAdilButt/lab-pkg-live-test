@@ -1,0 +1,264 @@
+slug: linux-package-management
+topic: linux
+level: beginner
+tags:
+- Package management
+- apt
+- dpkg
+title: Package management with apt and dpkg
+summary: Install a package from a file, set up a local repository so apt finds dependencies, freeze a version and repair a deleted program.
+scenario: Server pkg1 at Pixel Bakery has no internet. Approved packages wait in /opt/repo. Install two tools, freeze one version and bring back a deleted command.
+character:
+  name: Priya
+  role: Ops engineer at Pixel Bakery
+minutes: 60
+badge: Package Keeper
+outro: You can now install software on a server with no internet. You used a file with dpkg and a local repository with apt. You froze a version and repaired a missing program.
+machine:
+  name: pkg1
+  image: ubuntu:24.04
+  packages:
+  - apt-utils
+  build: 'mkdir -p /opt/repo
+
+    cd /opt/repo
+
+    apt-get update -qq
+
+    apt-get download -q tree jq libjq1 libonig5 hostname >/dev/null
+
+    apt-ftparchive packages . > Packages
+
+    rm -rf /var/lib/apt/lists/*'
+setup: 'set -e
+
+  rm -f /usr/bin/hostname
+
+  '
+steps:
+- id: dpkg-install
+  goal: Install tree from a package file
+  about: The support team needs the `tree` command. Server `pkg1` has no internet, so approved `.deb` package files wait in the folder `/opt/repo`.
+  body: '1. On this machine, list the files in `/opt/repo` with `ls`. Find the one that starts with `tree`.
+
+    2. Install that file with `dpkg`. Give the full path of the file.
+
+    3. Run `tree --version` to check that it works.'
+  expected: '`dpkg -l tree` shows `ii` at the start of its line, and `tree --version` prints a version number.'
+  learn:
+  - You may have installed a program by opening a setup file. Debian and Ubuntu work the same way. A `.deb` file is one package. It holds the program's files, the place for each file, the version, and a list of other packages it needs.
+  - The tool that installs a `.deb` file is `dpkg`. It copies every file into place and writes each one in a list, so it can remove them cleanly later. It checks what a package needs, but it never goes looking for missing pieces. It only works with files you already have.
+  - 'That fits this server: there is no internet, so the files wait in a folder. When you finish, ask dpkg for the status of a package. You will see one line with a short status code. The letters `ii` mean the package is installed and in good order.'
+  commands:
+  - command: dpkg -i FILE.deb
+    meaning: Installs the package that is inside the file FILE.deb.
+  - command: dpkg -l NAME
+    meaning: Lists the package NAME with its status. The letters `ii` mean installed.
+  - command: dpkg -s NAME
+    meaning: Shows the status and details of the package NAME.
+    example: dpkg -s bash | grep Status
+    output: 'Status: install ok installed'
+  - command: dpkg -L NAME
+    meaning: Lists every file that the package NAME put on the system.
+    example: dpkg -L bash | grep 'bin/'
+    output: '/usr/bin/bash
+
+      /usr/bin/bashbug
+
+      /usr/bin/clear_console
+
+      /usr/bin/rbash'
+  hints:
+  - Look at the files in `/opt/repo`. Find the one for `tree`, and install that file directly.
+  - '`ls /opt/repo` shows the files. `dpkg -i FILE.deb` installs one file. `dpkg -l tree` shows `ii` when it is installed.'
+  - 'For a file `htop_3.3_amd64.deb` in `/root`: run `dpkg -i /root/htop_3.3_amd64.deb`, then `dpkg -l htop` and `htop --version`.'
+  checks:
+  - id: installed
+    label: tree is installed
+    run: dpkg-query -W -f='${Status}' tree 2>/dev/null | grep -q 'install ok installed'
+    fail: dpkg does not list tree as installed.
+  - id: runs
+    label: The tree command works
+    run: tree --version >/dev/null 2>&1
+    fail: The tree command does not run.
+  win: tree is installed and runs. The support team can use it.
+  after: '`dpkg -i` unpacked the files from the `.deb` file, put each one in place and wrote them in its list. That is why `tree` runs and dpkg now shows it as installed. dpkg did not need the internet, because you gave it the file. The catch is that it cannot fetch anything the package needs.'
+  mistakes:
+  - when: dpkg -l jq 2>/dev/null | grep -q '^iU'
+    say: '`jq` is only half installed. dpkg unpacked it but could not finish, because it needs another package and dpkg never fetches one. This step wants `tree`, so install the `tree` file. The next step fixes `jq` the right way.'
+  - when: 'dpkg -l 2>/dev/null | grep -qE ''^ii +(libjq1|libonig5)[: ]'' && ! dpkg-query -W -f=''${Status}'' tree 2>/dev/null | grep -q ''install ok installed'''
+    say: You installed a different file from the folder. This step needs `tree`. Run `ls /opt/repo` and pick the file whose name starts with `tree`.
+  - when: '! dpkg-query -W -f=''${Status}'' tree 2>/dev/null | grep -q ''install ok installed'''
+    say: '`tree` is not installed yet. `dpkg -i` needs the path of the `.deb` file, like `/opt/repo/NAME.deb`, not only the package name. `ls /opt/repo` shows the file names.'
+- id: local-repo
+  goal: Let apt use /opt/repo and install jq
+  about: The finance script needs `jq`, a tool that reads JSON. It needs two helper libraries. `apt` installs them for you once it knows the folder `/opt/repo`.
+  body: '1. On this machine, save one line in a new file in `/etc/apt/sources.list.d/`. Use `echo` and `>`.
+
+    2. The file name ends in `.list`. The line starts with `deb` and names `file:/opt/repo`. Learn first shows the form.
+
+    3. Run `apt-get update`. Ignore errors about online sources.
+
+    4. Run `apt-get install -y jq`.'
+  expected: '`jq --version` prints a version number. `dpkg -l libjq1 libonig5` shows `ii` for both libraries. A line in a `.list` file points to `file:/opt/repo`.'
+  learn:
+  - With `dpkg` you pick each file yourself. If a package needs two others, you must find three files and install them in the right order. `apt` does that work for you. It sits on top of dpkg, reads a list of available packages, and works out what each one needs.
+  - 'The list comes from a repository: a place that holds packages and an index file called `Packages`. It can be a web server or a plain folder, like this one. Each source is one line in a file under `/etc/apt/sources.list.d/`. For a folder, the line has the form `deb [trusted=yes] file:FOLDER ./`.'
+  - '`trusted=yes` skips the signature check, so use it only for a folder you control. After you add a source, `apt-get update` reads it and saves the lists. It also prints errors for the online sources, because there is no internet. Those errors are expected.'
+  commands:
+  - command: echo "deb [trusted=yes] file:FOLDER ./" > /etc/apt/sources.list.d/NAME.list
+    meaning: Writes a source line for the folder FOLDER into the file NAME.list. `./` means the packages are in that folder itself.
+    example: echo "deb [trusted=yes] file:/srv/demo ./" > /tmp/demo.list && cat /tmp/demo.list
+    output: deb [trusted=yes] file:/srv/demo ./
+  - command: apt-get update
+    meaning: Reads every source and refreshes the package lists.
+  - command: apt-get install -s NAME
+    meaning: Only pretends to install the package NAME. It shows what would happen and changes nothing.
+    example: apt-get install -s htop
+    output: 'Reading package lists...
+
+      Building dependency tree...
+
+      Reading state information...
+
+      E: Unable to locate package htop'
+  - command: apt-get install -y NAME
+    meaning: Installs the package NAME and every package it needs.
+  hints:
+  - 'You need three things in order: a source file for the folder, a refresh of the lists, then the install of `jq`.'
+  - Put the source line in a file such as `/etc/apt/sources.list.d/local.list`. Then run `apt-get update`. Warnings about the internet sources are expected. Then install `jq` with `apt-get install -y`.
+  - 'For a folder `/srv/debs`: `echo "deb [trusted=yes] file:/srv/debs ./" > /etc/apt/sources.list.d/debs.list`, then `apt-get update`, then `apt-get install -y mytool`.'
+  checks:
+  - id: source
+    label: apt has /opt/repo as a source
+    run: grep -rhsE "^deb .*file:/+opt/repo" /etc/apt/sources.list /etc/apt/sources.list.d/
+    fail: No apt source line points at file:/opt/repo.
+  - id: jq
+    label: jq and its libraries are installed
+    run: jq --version >/dev/null 2>&1 && dpkg-query -W -f='${Status}' libjq1 2>/dev/null | grep -q 'install ok installed'
+    fail: jq is not installed with its libraries.
+  win: apt knows the folder now, and jq arrived with its libraries.
+  after: Your source line told apt where the folder is. `apt-get update` read its `Packages` index. Then `apt-get install` used that list to see that `jq` needs `libjq1`, and `libjq1` needs `libonig5`. apt installed all three in the right order. dpkg still did the unpacking, but apt chose the files.
+  mistakes:
+  - when: dpkg -l jq 2>/dev/null | grep -q '^iU'
+    say: '`jq` is unpacked but not finished, because dpkg cannot fetch `libjq1` for you. Add the folder as an apt source, run `apt-get update`, then run `apt-get install -y jq`.'
+  - when: grep -rhsqE "^deb .*file://opt/repo" /etc/apt/sources.list /etc/apt/sources.list.d/
+    say: 'The source line has two slashes after `file:`. For a folder on this machine, write one slash: `file:` and then the path that starts with `/`.'
+  - when: ls /etc/apt/sources.list.d/*.list >/dev/null 2>&1 && ! grep -rhsqE "^deb .*file:/+opt/repo" /etc/apt/sources.list /etc/apt/sources.list.d/
+    say: You added a source file, but no line points at `/opt/repo`. A line has `deb`, then `[trusted=yes]`, then `file:` and the folder path, then `./`. Check each part.
+  - when: grep -rhsqE "^deb .*file:/+opt/repo" /etc/apt/sources.list /etc/apt/sources.list.d/ && ! ls /var/lib/apt/lists | grep -q Packages
+    say: apt knows the folder, but its lists are not refreshed. Run `apt-get update`. The errors about online sources are normal, because there is no internet.
+  - when: '! jq --version >/dev/null 2>&1'
+    say: The source and the lists are ready, but `jq` is not installed yet. Ask apt for it with `apt-get install -y jq`.
+- id: hold
+  goal: Freeze jq at its current version
+  about: The order report was tested with this exact version of `jq`. A new version could change its output. The nightly upgrade installs new versions without asking, so `jq` must be held.
+  body: '1. On this machine, run `apt-mark` to hold the package `jq`.
+
+    2. List the held packages with `apt-mark showhold`. Check that `jq` is in the list.'
+  expected: '`apt-mark showhold` prints one line: `jq`.'
+  learn:
+  - Think of the update button on your phone. Usually it helps. Sometimes an update moves a button you liked, and your habits break. On a server the same thing can stop a program that worked yesterday. Updates often run at night, when nobody is watching.
+  - 'A hold tells apt: keep this package at the version it has now, even when a newer one is available. The package still works. It only stops getting upgrades. The tool for marks like this is `apt-mark`. It can set a hold, list the holds and release one.'
+  - Holds are easy to forget, and a held package also misses security fixes. So a hold should be short and have a reason. Write the reason down, and look at the list of holds now and then.
+  commands:
+  - command: apt-mark hold NAME
+    meaning: Freezes the package NAME at its current version.
+    example: apt-mark hold bash && apt-mark showhold
+    output: 'bash set on hold.
+
+      bash'
+  - command: apt-mark showhold
+    meaning: Lists the held packages, one name per line.
+  - command: apt-mark unhold NAME
+    meaning: Releases the hold on the package NAME.
+    example: apt-mark unhold bash && apt-mark showhold
+    output: Canceled hold on bash.
+  hints:
+  - '`apt-mark` is the tool that marks a package as held.'
+  - The word to use is `hold`, followed by the package name. `apt-mark showhold` lists held packages, and `apt-mark unhold` releases one.
+  - 'For `nginx`: run `apt-mark hold nginx`, then `apt-mark showhold`. It prints `nginx`.'
+  checks:
+  - id: held
+    label: jq is held
+    run: apt-mark showhold 2>/dev/null | grep -qx jq
+    fail: jq is not held.
+  win: jq is frozen. Upgrades will pass it by until someone releases the hold.
+  after: '`apt-mark hold` put a mark on `jq` in the package database. When apt plans an upgrade, it skips every held package, so `jq` keeps its version. The mark stays until someone runs `apt-mark unhold jq`. That is why you should note the reason for it.'
+  mistakes:
+  - when: apt-mark showhold | grep -qx libjq1
+    say: You held `libjq1`, the library that `jq` uses. This step asks for `jq` itself, so hold that package.
+  - when: apt-mark showhold | grep -q . && ! apt-mark showhold | grep -qx jq
+    say: You held a different package. `apt-mark showhold` lists what is held. This step wants `jq`, so hold that one.
+  - when: '! apt-mark showhold | grep -q .'
+    say: Nothing is held yet. The command is `apt-mark hold` followed by the package name.
+- id: repair
+  goal: Bring back the deleted hostname command
+  about: A clean-up script deleted `/usr/bin/hostname`, so `hostname` says command not found. Many scripts use it. Put the package that owns the file back. Do not copy files by hand.
+  body: '1. On this machine, ask `dpkg` which package owns `/usr/bin/hostname`. The option is `-S`.
+
+    2. Install that package again with `apt-get install` and its reinstall option.
+
+    3. Run `dpkg --verify` with the package name to check it.'
+  expected: '`hostname` runs and prints a name. `dpkg --verify hostname` prints nothing. Lines about files under `/usr/share` can be ignored.'
+  learn:
+  - 'A deleted program leaves one clue: the package database still remembers it. dpkg keeps a list of every file each package installed, with a checksum for each one. A checksum is a short number made from a file''s content. So when a file goes missing, you can ask who owned it.'
+  - '`dpkg -S PATH` names the package that owns a file. `dpkg --verify NAME` compares the files on disk with the list. It prints one line for each file that is missing or changed. No output means the package is intact.'
+  - Be careful with a plain install. dpkg already lists the package as installed, so apt may decide there is nothing to do. Look for an option that installs it again. Also, this image leaves out documentation, so verify may list files under `/usr/share` as missing. That is normal.
+  commands:
+  - command: dpkg -S PATH
+    meaning: Names the package that owns the file at PATH.
+    example: dpkg -S /usr/bin/sort
+    output: 'coreutils: /usr/bin/sort'
+  - command: dpkg --verify NAME
+    meaning: Prints the files of the package NAME that are missing or changed.
+    example: rm /usr/bin/tree && dpkg --verify tree | grep -v /usr/share/
+    output: missing     /usr/bin/tree
+  - command: apt-get install --reinstall NAME
+    meaning: Installs the package NAME again, which restores its files.
+  hints:
+  - Ask dpkg which package owns the file. Then ask apt to install that package again.
+  - '`dpkg -S /usr/bin/hostname` names the package. `apt-get install --reinstall PACKAGE` puts it back from your local repository.'
+  - 'If `/usr/bin/xargs` vanished: `dpkg -S /usr/bin/xargs` says `findutils`. Then run `apt-get install --reinstall findutils`, and `dpkg --verify findutils` prints nothing.'
+  checks:
+  - id: back
+    label: hostname works again
+    run: '[ -x /usr/bin/hostname ] && /usr/bin/hostname >/dev/null'
+    fail: /usr/bin/hostname is still missing.
+  - id: verified
+    label: The package is intact
+    run: '[ -z "$(dpkg --verify hostname 2>&1 | grep -v " /usr/share/")" ]'
+    fail: dpkg --verify hostname still reports a missing or changed program file.
+  win: hostname is back, and dpkg agrees the package is whole. The scripts run again.
+  after: '`dpkg -S` named the owner of the missing file. `apt-get install --reinstall` took that package from your local folder and put its files back with the right content and permissions. `dpkg --verify` now finds nothing wrong with the program, because the checksum matches. A hand-made copy would not pass that test.'
+  mistakes:
+  - when: '[ -e /usr/bin/hostname ] && [ -n "$(dpkg --verify hostname 2>&1 | grep -v '' /usr/share/'')" ]'
+    say: A file exists at `/usr/bin/hostname`, but it is not the one from the package, so `dpkg --verify` reports a difference. Reinstall the package instead of making the file yourself.
+  - when: '[ ! -x /usr/bin/hostname ]'
+    say: '`hostname` is still missing. A plain `apt-get install` does nothing here, because dpkg already lists the package as installed. Use the option that installs it again.'
+- id: read-the-verify
+  goal: Read a dpkg --verify line
+  about: '`dpkg --verify` prints one line for each problem it finds. Reading these lines is a daily skill. You run nothing in this step.'
+  body: '1. Read the output shown below. The `grep -v /usr/share/` part only hides lines about documentation.
+
+    2. Pick the answer that says what the line means.'
+  learn:
+  - After a clean-up, you want to know if a package is still whole. `dpkg --verify NAME` checks every file of the package against the list that dpkg saved when it installed the package. It prints a line only for files that are not right.
+  - 'Each line starts with a code. For a file that is gone from the disk, the code is a word. For a file whose content changed, the code is a row of marks. A line is the same kind of clue as a warning light: it tells you which file to look at.'
+  quiz:
+    question: You ran `dpkg --verify tree`. It printed the line below. What does this line tell you?
+    show: '$ dpkg --verify tree | grep -v /usr/share/
+
+      missing     /usr/bin/tree'
+    options:
+    - The package `tree` was never installed on this machine.
+    - The file `/usr/bin/tree` is listed for the package, but it is gone from the disk.
+    - Someone changed the content of the file `/usr/bin/tree`.
+    answer: 1
+    why: The code `missing` means dpkg lists the file for the package, but the file is not on the disk. A changed file would show a row of marks instead of a word. Reinstalling the package puts the file back.
+  hints:
+  - Look at the first word of the line. It is the code that dpkg uses.
+  - The line has a code, then a path. The code says what is wrong with the file at that path.
+  - If the line began with `missing     /usr/bin/sort`, the file `/usr/bin/sort` would be gone from the disk, and the package `coreutils` would need a reinstall.
+  win: Right. The word missing means the file is gone from the disk.
+  after: The package database lists `/usr/bin/tree` as part of the `tree` package. The disk no longer has that file, so dpkg prints `missing` and the path. The fix is to install the package again with `apt-get install --reinstall tree`.
